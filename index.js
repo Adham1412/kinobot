@@ -30,8 +30,8 @@ let sponsorCacheAt = 0;
 
 function isForbidden(e) {
     const m = String((e && (e.message || e.description)) || '').toLowerCase();
-    return m.includes('403') || m.includes('blocked') || m.includes('deactivated') ||
-        m.includes('chat not found') || m.includes('user not found');
+    return m.includes('bot was blocked by the user') || m.includes('user is deactivated') ||
+        m.includes('user not found') || m.includes('chat not found') || m.includes('bot was kicked');
 }
 function markBlocked(chatId, e) {
     const id = Number(chatId);
