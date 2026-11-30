@@ -7,6 +7,7 @@ node_modules/
 # Runtime
 .bot.pid
 *.log
+backup/*.dump
 
 # Test/migration files
 migrate.js
