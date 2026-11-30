@@ -35,7 +35,9 @@ function isForbidden(e) {
 }
 function extractUrl(text) {
     const raw = String(text || '').trim();
+    if (!raw) return null;
     const found = raw.match(/https?:\/\/[^\s<>"']+/gi) || [];
+    // Avval to'g'ri domenli havolani topamiz (matn ichida bo'lsa ham)
     for (const c of found.slice().reverse()) {
         const clean = c.replace(/[.,;:!?)\]]+$/, '');
         try {
@@ -43,11 +45,10 @@ function extractUrl(text) {
             if (u.hostname.includes('.')) return clean;
         } catch (e) { /* keyingi nomzod */ }
     }
-    if (/^[\w.-]+\.[a-z]{2,}(\/\S*)?$/i.test(raw)) {
-        const v = 'https://' + raw;
-        try { new URL(v); return v; } catch (e) { /* yaroqsiz */ }
-    }
-    return null;
+    // To'g'ri domen bo'lmasa ham, yuborilgan havolani saqlaymiz — yuborishda zaxira usul ishlatiladi
+    if (found.length) return found[found.length - 1].replace(/[.,;:!?)\]]+$/, '');
+    if (/^[\w.-]+(\/\S*)?$/.test(raw)) return 'https://' + raw;
+    return raw.replace(/\s+/g, ' ');
 }
 function markBlocked(chatId, e) {
     const id = Number(chatId);
@@ -256,13 +257,32 @@ async function sendMovie(chatId, movieId) {
 
         let sentMsg;
         if (type === 'link') {
-            sentMsg = await bot.sendMessage(chatId, cap, {
-                ...opt,
-                disable_web_page_preview: true,
-                reply_markup: {
-                    inline_keyboard: [[{ text: upd.button_text || 'Batafsil / Ko`rish', url: upd.url }]]
+            const raw = String(upd.url || '').trim();
+            let buttonUrl = null;
+            try {
+                const u = new URL(raw);
+                if (u.protocol === 'http:' || u.protocol === 'https:') buttonUrl = raw;
+            } catch (e) { /* tugmasiz yuboramiz */ }
+
+            if (buttonUrl) {
+                try {
+                    sentMsg = await bot.sendMessage(chatId, cap, {
+                        ...opt,
+                        disable_web_page_preview: true,
+                        reply_markup: {
+                            inline_keyboard: [[{ text: upd.button_text || 'Batafsil / Ko`rish', url: buttonUrl }]]
+                        }
+                    });
+                } catch (e) {
+                    // Telegram tugmadagi URL'ni rad etsa — oddiy xabar sifatida yuboramiz
+                    buttonUrl = null;
+                    logThrottled('linkbtn:' + (e && e.code), 'Link tugmasi xato: ' + (e && e.message));
                 }
-            });
+            }
+            if (!sentMsg) {
+                const text = cap + (raw ? `\n\n🔗 ${raw}` : '');
+                sentMsg = await bot.sendMessage(chatId, text, { ...opt, disable_web_page_preview: false });
+            }
         } else if (type === 'photo') {
             sentMsg = await bot.sendPhoto(chatId, upd.file_id, { caption: cap, ...opt });
         } else if (type === 'document') {
