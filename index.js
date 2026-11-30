@@ -228,9 +228,10 @@ async function cleanupMovie(movieId) {
 }
 
 async function sendMovie(chatId, movieId) {
+    let upd = null;
     try {
         const updRes = await pgQuery('UPDATE movies SET views = views + 1 WHERE id = $1 RETURNING *', [movieId]);
-        const upd = updRes.rows[0];
+        upd = updRes.rows[0];
         if (!upd) return false;
         const isUser = chatId !== adminId;
         const type = upd.type || 'video';
@@ -275,10 +276,10 @@ async function sendMovie(chatId, movieId) {
         }
         if (upd && deleted) {
             await cleanupMovie(upd.id);
-            bot.sendMessage(chatId, '❌ Bu kod bekor qilingan');
+            bot.sendMessage(chatId, '❌ Bu kod bekor qilingan').catch(() => {});
         } else {
             analytics.trackBlocked(chatId, e);
-            bot.sendMessage(chatId, '❌ Kino uzilmayapti');
+            bot.sendMessage(chatId, '❌ Kino uzilmayapti').catch(() => {});
         }
         return false;
     }
@@ -478,8 +479,16 @@ bot.on('message', (msg) => {
 
             if (state.step === 'await_link_url') {
                 if (text) {
-                    let url = text.trim();
-                    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+                    const raw = String(text).trim();
+                    const found = raw.match(/https?:\/\/[^\s<>"']+/i);
+                    let url = found ? found[0] : (/^[\w.-]+\.[a-z]{2,}(\/\S*)?$/i.test(raw) ? 'https://' + raw : null);
+                    if (url) {
+                        url = url.replace(/[.,;:!?)\]]+$/, '');
+                        try { new URL(url); } catch (e) { url = null; }
+                    }
+                    if (!url) {
+                        return bot.sendMessage(chatId, '⚠️ To\'g\'ri URL yuboring (masalan: https://example.com/kino). Matn emas, faqat manzil.', cancelKeyboard);
+                    }
                     adminState.set(chatId, { step: 'await_link_btn', type: 'link', url, caption: state.caption || 'Link' });
                     return bot.sendMessage(chatId, '🔗 Tugma <b>nomini</b> yozing (foydalanuvchi ko\'radigan):', { parse_mode: 'HTML', ...cancelKeyboard });
                 }
@@ -699,11 +708,11 @@ bot.on('callback_query', (query) => {
             return finishSubscription(chatId, query.message.message_id, query.id);
         }
         const nums = missing.map((c, i) => i + 1).join(', ');
-        bot.answerCallbackQuery(query.id, { text: `Qoldi: ${nums}`, show_alert: true });
+        bot.answerCallbackQuery(query.id, { text: `Qoldi: ${nums}`, show_alert: true }).catch(() => {});
         bot.editMessageReplyMarkup(buildSubKeyboard(missing), {
             chat_id: chatId,
             message_id: query.message.message_id
-        });
+        }).catch(() => {});
         return;
     }
 
