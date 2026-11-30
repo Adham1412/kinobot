@@ -62,7 +62,9 @@ function trackEvent(eventType, userId, extra) {
 function trackBlocked(userId, err) {
     if (!gQuery || !userId) return;
     const m = String((err && (err.message || err.description)) || '').toLowerCase();
-    if (!m.includes('blocked')) return;
+    const forbidden = m.includes('403') || m.includes('blocked') || m.includes('deactivated') ||
+        m.includes('chat not found') || m.includes('user not found');
+    if (!forbidden) return;
     gQuery('INSERT INTO blocked_users (chat_id) VALUES ($1) ON CONFLICT (chat_id) DO NOTHING', [userId]).catch(() => {});
 }
 
