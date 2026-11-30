@@ -33,6 +33,22 @@ function isForbidden(e) {
     return m.includes('bot was blocked by the user') || m.includes('user is deactivated') ||
         m.includes('user not found') || m.includes('chat not found') || m.includes('bot was kicked');
 }
+function extractUrl(text) {
+    const raw = String(text || '').trim();
+    const found = raw.match(/https?:\/\/[^\s<>"']+/gi) || [];
+    for (const c of found.slice().reverse()) {
+        const clean = c.replace(/[.,;:!?)\]]+$/, '');
+        try {
+            const u = new URL(clean);
+            if (u.hostname.includes('.')) return clean;
+        } catch (e) { /* keyingi nomzod */ }
+    }
+    if (/^[\w.-]+\.[a-z]{2,}(\/\S*)?$/i.test(raw)) {
+        const v = 'https://' + raw;
+        try { new URL(v); return v; } catch (e) { /* yaroqsiz */ }
+    }
+    return null;
+}
 function markBlocked(chatId, e) {
     const id = Number(chatId);
     if (!id || blockedChats.has(id)) return;
@@ -479,13 +495,7 @@ bot.on('message', (msg) => {
 
             if (state.step === 'await_link_url') {
                 if (text) {
-                    const raw = String(text).trim();
-                    const found = raw.match(/https?:\/\/[^\s<>"']+/i);
-                    let url = found ? found[0] : (/^[\w.-]+\.[a-z]{2,}(\/\S*)?$/i.test(raw) ? 'https://' + raw : null);
-                    if (url) {
-                        url = url.replace(/[.,;:!?)\]]+$/, '');
-                        try { new URL(url); } catch (e) { url = null; }
-                    }
+                    const url = extractUrl(text);
                     if (!url) {
                         return bot.sendMessage(chatId, '⚠️ To\'g\'ri URL yuboring (masalan: https://example.com/kino). Matn emas, faqat manzil.', cancelKeyboard);
                     }
