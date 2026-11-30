@@ -16,6 +16,54 @@ const token = process.env.BOT_TOKEN;
 const adminId = parseInt(process.env.ADMIN_ID);
 const dbChannelId = process.env.DB_CHANNEL_ID;
 
+// --- YENGIL REJIM: obuna tekshiruvi va xato logini cheklash ---
+const CHECK_BATCH = 15;
+const CHECK_INTERVAL_MS = 10 * 1000;
+const CHAT_CACHE_MS = 5 * 60 * 1000;
+const LOG_THROTTLE_MS = 60 * 1000;
+const blockedChats = new Set();
+const lastChecked = new Map();
+const logOnce = new Map();
+let refreshingDelivered = false;
+let sponsorChannelsCache = [];
+let sponsorCacheAt = 0;
+
+function isForbidden(e) {
+    const m = String((e && (e.message || e.description)) || '').toLowerCase();
+    return m.includes('403') || m.includes('blocked') || m.includes('deactivated') ||
+        m.includes('chat not found') || m.includes('user not found');
+}
+function markBlocked(chatId, e) {
+    const id = Number(chatId);
+    if (!id || blockedChats.has(id)) return;
+    blockedChats.add(id);
+    analytics.trackBlocked(id, e);
+    pgQuery('INSERT INTO blocked_users (chat_id) VALUES ($1) ON CONFLICT (chat_id) DO NOTHING', [id]).catch(() => {});
+}
+function logThrottled(key, message) {
+    const now = Date.now();
+    if (now - (logOnce.get(key) || 0) < LOG_THROTTLE_MS) return;
+    logOnce.set(key, now);
+    if (logOnce.size > 200) logOnce.clear();
+    console.error(message);
+}
+async function loadBlockedChats() {
+    try {
+        const r = await pgQuery('SELECT chat_id FROM blocked_users');
+        r.rows.forEach(x => blockedChats.add(Number(x.chat_id)));
+    } catch (e) { /* jadval hali yo'q bo'lishi mumkin */ }
+}
+async function getSponsorChannels() {
+    const now = Date.now();
+    if (now - sponsorCacheAt < 60 * 1000 && sponsorChannelsCache.length) return sponsorChannelsCache;
+    try {
+        const r = await pgQuery('SELECT * FROM sponsor_channels');
+        sponsorChannelsCache = r.rows;
+        sponsorCacheAt = now;
+    } catch (e) { sponsorChannelsCache = []; }
+    return sponsorChannelsCache;
+}
+
 // --- POSTGRESQL BAZA ---
 const dbUrl = process.env.DATABASE_URL;
 const dbParts = new URL(dbUrl);
@@ -39,6 +87,7 @@ async function waitDB() {
         await pool.query('SELECT 1');
         pgConnected.ok = true;
         console.log('PostgreSQL ulandi');
+        await loadBlockedChats();
     } catch (e) {
         pgConnected.ok = false;
         console.error('PostgreSQL ulanishda xato:', e.message);
@@ -141,18 +190,22 @@ const cancelKeyboard = {
 // --- OBUNA TEKSHIRUVLARI ---
 async function getMissingChannels(chatId) {
     if (chatId === adminId) return [];
-    const r = await pgQuery('SELECT * FROM sponsor_channels');
-    const channels = r.rows;
+    const id = Number(chatId);
+    if (blockedChats.has(id)) return [];
+    const channels = await getSponsorChannels();
     const missing = [];
     for (const ch of channels) {
-        let isSub = false;
         try {
             const m = await bot.getChatMember(ch.channel_id, chatId);
-            isSub = !['left', 'kicked'].includes(m.status);
+            if (['left', 'kicked'].includes(m.status)) missing.push(ch);
         } catch (e) {
-            console.log('Kanal xato:', ch.name, e.message);
+            if (isForbidden(e)) {
+                markBlocked(id, e);
+                return [];
+            }
+            // 502 / timeout — vaqtinchalik xato: foydalanuvchini "obuna yo'q" deb jazolamaymiz
+            logThrottled('chan:' + ch.id + ':' + (e && e.code), 'Kanal xato (vaqtinchalik): ' + ch.name + ' ' + (e && e.message));
         }
-        if (!isSub) missing.push(ch);
     }
     return missing;
 }
@@ -283,15 +336,33 @@ async function refreshPendingSubs() {
 setInterval(refreshPendingSubs, 5000);
 
 // --- YUBORILGAN KINOLARNI TEKSHIRISH (OBUNA BUZILSA — KINO O'CHIRILADI, OBUNA TUGMASI QAYTADI) ---
-async function revokeDeliveredForChat(chatId) {
+async function revokeDeliveredForChat(chatId, knownMissing) {
+    const id = Number(chatId);
+    if (blockedChats.has(id)) {
+        await pgQuery('DELETE FROM delivered_movies WHERE chat_id = $1', [chatId]).catch(() => {});
+        return;
+    }
     try {
         const r = await pgQuery('SELECT * FROM delivered_movies WHERE chat_id = $1', [chatId]);
         const entries = r.rows;
         if (entries.length === 0) return;
         for (const entry of entries) {
-            try { await bot.deleteMessage(chatId, entry.message_id); } catch (e) { if (e) analytics.trackBlocked(chatId, e); }
+            try {
+                await bot.deleteMessage(chatId, entry.message_id);
+            } catch (e) {
+                if (isForbidden(e)) {
+                    markBlocked(id, e);
+                    break;
+                }
+                logThrottled('del:' + (e && e.code), 'Xabar o\'chirish xato: ' + (e && e.message));
+            }
         }
-        const missing = await getMissingChannels(chatId);
+        if (blockedChats.has(id)) {
+            await pgQuery('DELETE FROM delivered_movies WHERE chat_id = $1', [chatId]).catch(() => {});
+            return;
+        }
+        const missing = knownMissing || await getMissingChannels(chatId);
+        if (missing.length === 0) return;
         const sent = await bot.sendMessage(chatId, '⚠️ Kanal obunasi buzildi! Kinoni olish uchun quyidagi kanalga obuna bo\'ling:', {
             reply_markup: buildSubKeyboard(missing)
         });
@@ -299,22 +370,39 @@ async function revokeDeliveredForChat(chatId) {
         pendingMovies.set(chatId, { code: lastCode, msgId: sent.message_id });
         await pgQuery('DELETE FROM delivered_movies WHERE chat_id = $1', [chatId]);
     } catch (e) {
-        analytics.trackBlocked(chatId, e);
-        console.error('Delivered revoke xato:', e && e.message);
+        if (isForbidden(e)) {
+            markBlocked(id, e);
+            await pgQuery('DELETE FROM delivered_movies WHERE chat_id = $1', [chatId]).catch(() => {});
+        } else {
+            logThrottled('revoke:' + (e && e.code), 'Delivered revoke xato: ' + (e && e.message));
+        }
     }
 }
 async function checkAllDelivered() {
-    if (!dbReady()) return;
+    if (!dbReady() || refreshingDelivered) return;
+    refreshingDelivered = true;
     try {
-        const r = await pgQuery('SELECT * FROM delivered_movies');
-        const chatIds = [...new Set(r.rows.map(d => d.chat_id))];
-        for (const chatId of chatIds) {
+        const r = await pgQuery('SELECT DISTINCT chat_id FROM delivered_movies');
+        const now = Date.now();
+        const candidates = r.rows
+            .map(x => Number(x.chat_id))
+            .filter(id => !blockedChats.has(id) && now - (lastChecked.get(id) || 0) > CHAT_CACHE_MS)
+            .sort((a, b) => (lastChecked.get(a) || 0) - (lastChecked.get(b) || 0));
+        for (const chatId of candidates.slice(0, CHECK_BATCH)) {
+            lastChecked.set(chatId, now);
             const missing = await getMissingChannels(chatId);
-            if (missing.length > 0) await revokeDeliveredForChat(chatId);
+            if (missing.length > 0) await revokeDeliveredForChat(chatId, missing);
         }
-    } catch (e) { console.error('Check delivered xato:', e && e.message); }
+        if (lastChecked.size > 5000) {
+            for (const [id, t] of lastChecked) if (now - t > CHAT_CACHE_MS * 2) lastChecked.delete(id);
+        }
+    } catch (e) {
+        logThrottled('checkall:' + (e && e.code), 'Check delivered xato: ' + (e && e.message));
+    } finally {
+        refreshingDelivered = false;
+    }
 }
-setInterval(checkAllDelivered, 20 * 1000);
+setInterval(checkAllDelivered, CHECK_INTERVAL_MS);
 
 // --- MESSAGE HANDLER ---
 bot.on('message', (msg) => {
@@ -330,7 +418,7 @@ bot.on('message', (msg) => {
     }
 
     if (chatType !== 'private') return;
-    console.log('msg', msg.chat.id, msg.text);
+    if (process.env.DEBUG_MSG) console.log('msg', msg.chat.id, msg.text);
 
     const chatId = msg.chat.id;
     const text = msg.text;
@@ -586,7 +674,7 @@ bot.on('message', (msg) => {
         }
         await sendMovie(chatId, movie.id);
     }
-    })().catch(e => console.error('Message handler xato:', e && e.message));
+    })().catch(e => logThrottled('msghandler', 'Message handler xato: ' + (e && e.message)));
 });
 
 // --- CALLBACK HANDLER ---
@@ -662,7 +750,7 @@ bot.on('callback_query', (query) => {
     if (data === 'cancel_del' && chatId === adminId) {
         return bot.deleteMessage(chatId, query.message.message_id);
     }
-    })().catch(e => console.error('Callback xato:', e && e.message));
+    })().catch(e => logThrottled('callback', 'Callback xato: ' + (e && e.message)));
 });
 
 // ====================================================================
@@ -675,7 +763,7 @@ if (tgToken) {
         polling: { params: { allowed_updates: ['message', 'callback_query', 'chat_member'] } },
         request: { agent: botTlsAgent }
     });
-    topshiriqBot.on('polling_error', (e) => console.error('Topshiriq polling:', e && e.message));
+    topshiriqBot.on('polling_error', (e) => logThrottled('tgpolling', 'Topshiriq polling: ' + (e && e.message)));
 
     // --- YORDAMCHILAR ---
     const tgRetryAfter = (err) => {
@@ -730,7 +818,7 @@ if (tgToken) {
             const pend = await pgQuery('SELECT * FROM tg_scheduled_deletions WHERE delete_at > $1', [now]);
             for (const en of pend.rows) tgScheduleDeletion(en.chat_id, en.message_id, new Date(en.delete_at).getTime());
             console.log('Topshiriq recovery:', exp.rows.length, 'muddati o\'tgan,', pend.rows.length, 'kutilayotgan');
-        } catch (e) { console.error('Topshiriq recovery xato:', e && e.message); }
+        } catch (e) { logThrottled('tgrecovery', 'Topshiriq recovery xato: ' + (e && e.message)); }
     }
     setInterval(async () => {
         if (!dbReady()) return;
@@ -796,7 +884,7 @@ if (tgToken) {
         } catch (e) {
             const rt = tgRetryAfter(e);
             if (rt) { await tgSleep(rt * 1000); tgSendReadyMessage(chatId, userId); return; }
-            console.error('Topshiriq tabrik xato:', e && e.message);
+            logThrottled('tggreet', 'Topshiriq tabrik xato: ' + (e && e.message));
         }
     }
 
@@ -862,7 +950,7 @@ if (tgToken) {
                     if (rt) { await tgSleep(rt * 1000); } else { return; }
                 }
             }
-        } catch (e) { console.error('Topshiriq msg xato:', e && e.message); }
+        } catch (e) { logThrottled('tgmsg', 'Topshiriq msg xato: ' + (e && e.message)); }
     }
 
     async function tgHandleAdmin(msg) {
@@ -887,7 +975,7 @@ if (tgToken) {
                     parse_mode: 'HTML', reply_markup: tgBuildKeyboard(group.required_adds, group.require_adds)
                 });
             } catch (e) {}
-        } catch (e) { console.error('Topshiriq /admin xato:', e && e.message); }
+        } catch (e) { logThrottled('tgadmin', 'Topshiriq /admin xato: ' + (e && e.message)); }
     }
 
     topshiriqBot.on('message', (msg) => {
@@ -898,7 +986,7 @@ if (tgToken) {
             const text = msg.text;
             if (text && text.startsWith('/admin')) await tgHandleAdmin(msg);
             else await tgHandleMessage(msg);
-        })().catch(e => console.error('Topshiriq message handler xato:', e && e.message));
+        })().catch(e => logThrottled('tgmsghandler', 'Topshiriq message handler xato: ' + (e && e.message)));
     });
 
     // --- CHAT_MEMBER (a'zo qo'shildi / chiqdi) ---
@@ -941,7 +1029,7 @@ if (tgToken) {
                         await pgQuery('UPDATE tg_users SET current_adds = current_adds - 1 WHERE telegram_user_id = $1 AND group_id = $2', [a.adder_id, chatId]);
                     }
                 }
-            } catch (e) { console.error('Topshiriq chat_member xato:', e && e.message); }
+            } catch (e) { logThrottled('tgmember', 'Topshiriq chat_member xato: ' + (e && e.message)); }
         })();
     });
 
@@ -1009,7 +1097,7 @@ if (tgToken) {
                         }
                     }
                 }
-            } catch (e) { console.error('Topshiriq callback xato:', e && e.message); }
+            } catch (e) { logThrottled('tgcallback', 'Topshiriq callback xato: ' + (e && e.message)); }
         })();
     });
 
@@ -1018,7 +1106,7 @@ if (tgToken) {
         try {
             const me = await topshiriqBot.getMe();
             console.log('TOPSHIRIQ bot ishga tushdi: @' + me.username);
-        } catch (e) { console.error('Topshiriq bot getMe xato:', e && e.message); }
+        } catch (e) { logThrottled('tggetme', 'Topshiriq bot getMe xato: ' + (e && e.message)); }
         setTimeout(tgRecoverDeletions, 3000);
     })();
 } else {
