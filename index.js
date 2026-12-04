@@ -7,8 +7,11 @@ dns.setDefaultResultOrder('ipv4first');
 const https = require('https');
 const botTlsAgent = new https.Agent({ family: 4, keepAlive: true });
 const TelegramBot = require('node-telegram-bot-api');
-const { Pool } = require('pg');
+const { Pool, types } = require('pg');
 const express = require('express');
+// BIGINT (int8) qiymatlarni satr emas, son sifatida qaytaramiz.
+// Aks holda "12" >= "5" kabi solishtirishlar noto'g'ri ishlaydi.
+types.setTypeParser(20, (v) => (v === null ? null : Number(v)));
 const analytics = require('./analytics');
 
 // --- SOZLAMALAR ---
@@ -45,7 +48,7 @@ function extractUrl(text) {
             if (u.hostname.includes('.')) return clean;
         } catch (e) { /* keyingi nomzod */ }
     }
-    // To'g'ri domen bo'lmasa ham, yuborilgan havolani saqlaymiz — yuborishda zaxira usul ishlatiladi
+    // To'g'ri domen bo'lmasa ham, yuborilgan havolani saqlaymiz вЂ” yuborishda zaxira usul ishlatiladi
     if (found.length) return found[found.length - 1].replace(/[.,;:!?)\]]+$/, '');
     if (/^[\w.-]+(\/\S*)?$/.test(raw)) return 'https://' + raw;
     return raw.replace(/\s+/g, ' ');
@@ -164,7 +167,7 @@ async function updateBotBio() {
         const u = await pgQuery('SELECT COUNT(*)::int AS c FROM users');
         const m = await pgQuery('SELECT COUNT(*)::int AS c FROM movies');
         await bot.setMyShortDescription({
-            short_description: `🎬 Kino kodini yuboring!\n\n👥 ${u.rows[0].c} | 💿 ${m.rows[0].c}`
+            short_description: `рџЋ¬ Kino kodini yuboring!\n\nрџ‘Ґ ${u.rows[0].c} | рџ’ї ${m.rows[0].c}`
         });
     } catch (e) { console.error('Bio xato:', e.message); }
 }
@@ -176,9 +179,9 @@ const pendingMovies = new Map();
 const adminKeyboard = {
     reply_markup: {
         keyboard: [
-            ['🎬 Kino Yuklash', "🗑 Kino O'chirish"],
-            ['📊 Statistika', '📢 Reklama Tarqatish'],
-            ['📢 Kanallar Sozlamasi']
+            ['рџЋ¬ Kino Yuklash', "рџ—‘ Kino O'chirish"],
+            ['рџ“Љ Statistika', 'рџ“ў Reklama Tarqatish'],
+            ['рџ“ў Kanallar Sozlamasi']
         ],
         resize_keyboard: true
     }
@@ -188,18 +191,18 @@ const adminKeyboard = {
 const typeKeyboard = {
     reply_markup: {
         inline_keyboard: [
-            [{ text: '🎬 Video', callback_data: 'utype_video' }],
-            [{ text: '🔗 Link', callback_data: 'utype_link' }],
-            [{ text: '🖼 Rasm', callback_data: 'utype_photo' }],
-            [{ text: '📄 Hujjat', callback_data: 'utype_document' }],
-            [{ text: '🚫 Bekor', callback_data: 'ucancel' }]
+            [{ text: 'рџЋ¬ Video', callback_data: 'utype_video' }],
+            [{ text: 'рџ”— Link', callback_data: 'utype_link' }],
+            [{ text: 'рџ–ј Rasm', callback_data: 'utype_photo' }],
+            [{ text: 'рџ“„ Hujjat', callback_data: 'utype_document' }],
+            [{ text: 'рџљ« Bekor', callback_data: 'ucancel' }]
         ]
     }
 };
 
 const cancelKeyboard = {
     reply_markup: {
-        keyboard: [['🚫 Bekor qilish']],
+        keyboard: [['рџљ« Bekor qilish']],
         resize_keyboard: true
     }
 };
@@ -220,7 +223,7 @@ async function getMissingChannels(chatId) {
                 markBlocked(id, e);
                 return [];
             }
-            // 502 / timeout — vaqtinchalik xato: foydalanuvchini "obuna yo'q" deb jazolamaymiz
+            // 502 / timeout вЂ” vaqtinchalik xato: foydalanuvchini "obuna yo'q" deb jazolamaymiz
             logThrottled('chan:' + ch.id + ':' + (e && e.code), 'Kanal xato (vaqtinchalik): ' + ch.name + ' ' + (e && e.message));
         }
     }
@@ -231,7 +234,7 @@ function buildSubKeyboard(channels) {
     const rows = channels.map((ch, i) => [
         { text: `${i + 1}-obuna`, url: ch.link }
     ]);
-    rows.push([{ text: '✅ Tekshirish', callback_data: 'check_sub' }]);
+    rows.push([{ text: 'вњ… Tekshirish', callback_data: 'check_sub' }]);
     return { inline_keyboard: rows };
 }
 
@@ -252,7 +255,7 @@ async function sendMovie(chatId, movieId) {
         if (!upd) return false;
         const isUser = chatId !== adminId;
         const type = upd.type || 'video';
-        const cap = `🎬 <b>${upd.caption}</b>\n\n👁 Ko'rishlar: ${upd.views}\n🤖 Bot: @${await getBotUsername()}`;
+        const cap = `рџЋ¬ <b>${upd.caption}</b>\n\nрџ‘Ѓ Ko'rishlar: ${upd.views}\nрџ¤– Bot: @${await getBotUsername()}`;
         const opt = { parse_mode: 'HTML', ...(isUser ? { protect_content: true } : {}) };
 
         let sentMsg;
@@ -274,13 +277,13 @@ async function sendMovie(chatId, movieId) {
                         }
                     });
                 } catch (e) {
-                    // Telegram tugmadagi URL'ni rad etsa — oddiy xabar sifatida yuboramiz
+                    // Telegram tugmadagi URL'ni rad etsa вЂ” oddiy xabar sifatida yuboramiz
                     buttonUrl = null;
                     logThrottled('linkbtn:' + (e && e.code), 'Link tugmasi xato: ' + (e && e.message));
                 }
             }
             if (!sentMsg) {
-                const text = cap + (raw ? `\n\n🔗 ${raw}` : '');
+                const text = cap + (raw ? `\n\nрџ”— ${raw}` : '');
                 sentMsg = await bot.sendMessage(chatId, text, { ...opt, disable_web_page_preview: false });
             }
         } else if (type === 'photo') {
@@ -299,7 +302,7 @@ async function sendMovie(chatId, movieId) {
         }
         return true;
     } catch (e) {
-        // Kontent yuborilmadi. Fayl CHINDAKAM o'chirilganligi aniq bo'lsa — bazadan o'chiramiz.
+        // Kontent yuborilmadi. Fayl CHINDAKAM o'chirilganligi aniq bo'lsa вЂ” bazadan o'chiramiz.
         // Aks holda (katta fayl, flood va h.k.) kino O'CHIRILMAYDI, faqat xato xabar yuboriladi.
         let deleted = false;
         if (upd && upd.file_id && upd.type !== 'link') {
@@ -312,10 +315,10 @@ async function sendMovie(chatId, movieId) {
         }
         if (upd && deleted) {
             await cleanupMovie(upd.id);
-            bot.sendMessage(chatId, '❌ Bu kod bekor qilingan').catch(() => {});
+            bot.sendMessage(chatId, 'вќЊ Bu kod bekor qilingan').catch(() => {});
         } else {
             analytics.trackBlocked(chatId, e);
-            bot.sendMessage(chatId, '❌ Kino uzilmayapti').catch(() => {});
+            bot.sendMessage(chatId, 'вќЊ Kino uzilmayapti').catch(() => {});
         }
         return false;
     }
@@ -327,7 +330,7 @@ async function sendMovie(chatId, movieId) {
 // Endi kino bazadan faqat admin qo'lda (admin panel) yoki sendVideo aniq xato bersa chiqariladi.
 
 async function finishSubscription(chatId, msgId, queryId) {
-    try { if (queryId) await bot.answerCallbackQuery(queryId, { text: '✅' }); } catch (e) {}
+    try { if (queryId) await bot.answerCallbackQuery(queryId, { text: 'вњ…' }); } catch (e) {}
     try { await bot.deleteMessage(chatId, msgId); } catch (e) {}
     const pend = pendingMovies.get(chatId);
     if (pend) {
@@ -335,7 +338,7 @@ async function finishSubscription(chatId, msgId, queryId) {
         const m = await pgQuery('SELECT * FROM movies WHERE code = $1', [pend.code]);
         if (m.rows[0]) await sendMovie(chatId, m.rows[0].id);
     } else {
-        bot.sendMessage(chatId, '✅');
+        bot.sendMessage(chatId, 'вњ…');
     }
 }
 
@@ -350,7 +353,7 @@ async function refreshPendingSubs() {
         for (const [chatId, pend] of pendingMovies) {
             const missing = await getMissingChannels(chatId);
             if (missing.length === 0) {
-                // Hammasiga a'zo bo'ldi — kino avto yuboriladi, tugmalar o'chadi
+                // Hammasiga a'zo bo'ldi вЂ” kino avto yuboriladi, tugmalar o'chadi
                 if (pendingMovies.get(chatId) === pend) pendingMovies.delete(chatId);
                 try { await bot.deleteMessage(chatId, pend.msgId); } catch (e) {}
                 const m = await pgQuery('SELECT * FROM movies WHERE code = $1', [pend.code]);
@@ -372,7 +375,7 @@ async function refreshPendingSubs() {
 }
 setInterval(refreshPendingSubs, 5000);
 
-// --- YUBORILGAN KINOLARNI TEKSHIRISH (OBUNA BUZILSA — KINO O'CHIRILADI, OBUNA TUGMASI QAYTADI) ---
+// --- YUBORILGAN KINOLARNI TEKSHIRISH (OBUNA BUZILSA вЂ” KINO O'CHIRILADI, OBUNA TUGMASI QAYTADI) ---
 async function revokeDeliveredForChat(chatId, knownMissing) {
     const id = Number(chatId);
     if (blockedChats.has(id)) {
@@ -400,7 +403,7 @@ async function revokeDeliveredForChat(chatId, knownMissing) {
         }
         const missing = knownMissing || await getMissingChannels(chatId);
         if (missing.length === 0) return;
-        const sent = await bot.sendMessage(chatId, '⚠️ Kanal obunasi buzildi! Kinoni olish uchun quyidagi kanalga obuna bo\'ling:', {
+        const sent = await bot.sendMessage(chatId, 'вљ пёЏ Kanal obunasi buzildi! Kinoni olish uchun quyidagi kanalga obuna bo\'ling:', {
             reply_markup: buildSubKeyboard(missing)
         });
         const lastCode = entries[entries.length - 1].movie_code;
@@ -473,16 +476,16 @@ bot.on('message', (msg) => {
 
     // --- ADMIN ---
     if (chatId === adminId) {
-        if (text === '🚫 Bekor qilish' || text === '/cancel') {
+        if (text === 'рџљ« Bekor qilish' || text === '/cancel') {
             adminState.delete(chatId);
-            return bot.sendMessage(chatId, '❌ Bekor qilindi.', adminKeyboard);
+            return bot.sendMessage(chatId, 'вќЊ Bekor qilindi.', adminKeyboard);
         }
 
         const state = adminState.get(chatId);
-        const adminCmds = ['/start', '/panel', '🎬 Kino Yuklash', "🗑 Kino O'chirish", '📊 Statistika', '📢 Reklama Tarqatish', '📢 Kanallar Sozlamasi'];
+        const adminCmds = ['/start', '/panel', 'рџЋ¬ Kino Yuklash', "рџ—‘ Kino O'chirish", 'рџ“Љ Statistika', 'рџ“ў Reklama Tarqatish', 'рџ“ў Kanallar Sozlamasi'];
         const isAdminCmd = text && adminCmds.includes(String(text).trim());
 
-        // Admin kutish holatida (video/kod/reklama kutayotganda) boshqa panel tugmasini bossa —
+        // Admin kutish holatida (video/kod/reklama kutayotganda) boshqa panel tugmasini bossa вЂ”
         // tugma matnini kutilayotgan xabar sifatida qabul qilmaymiz, o'sha tugma vazifasiga o'tamiz.
         if (state && isAdminCmd) adminState.delete(chatId);
 
@@ -508,29 +511,29 @@ bot.on('message', (msg) => {
                     }
                     adminState.set(chatId, { step: 'await_code', type: state.type, fileId, url: null, buttonText: null, caption });
                     // Saqlash vaqtida default caption
-                    return bot.sendMessage(chatId, '✅ Qabul. <b>Kod</b> yozing:', { parse_mode: 'HTML', ...cancelKeyboard });
+                    return bot.sendMessage(chatId, 'вњ… Qabul. <b>Kod</b> yozing:', { parse_mode: 'HTML', ...cancelKeyboard });
                 }
-                return bot.sendMessage(chatId, state.type === 'photo' ? '⚠️ Rasm yuboring:' : state.type === 'document' ? '⚠️ Hujjat/fayl yuboring:' : '⚠️ Video fayl yuboring:');
+                return bot.sendMessage(chatId, state.type === 'photo' ? 'вљ пёЏ Rasm yuboring:' : state.type === 'document' ? 'вљ пёЏ Hujjat/fayl yuboring:' : 'вљ пёЏ Video fayl yuboring:');
             }
 
             if (state.step === 'await_link_url') {
                 if (text) {
                     const url = extractUrl(text);
                     if (!url) {
-                        return bot.sendMessage(chatId, '⚠️ To\'g\'ri URL yuboring (masalan: https://example.com/kino). Matn emas, faqat manzil.', cancelKeyboard);
+                        return bot.sendMessage(chatId, 'вљ пёЏ To\'g\'ri URL yuboring (masalan: https://example.com/kino). Matn emas, faqat manzil.', cancelKeyboard);
                     }
                     adminState.set(chatId, { step: 'await_link_btn', type: 'link', url, caption: state.caption || 'Link' });
-                    return bot.sendMessage(chatId, '🔗 Tugma <b>nomini</b> yozing (foydalanuvchi ko\'radigan):', { parse_mode: 'HTML', ...cancelKeyboard });
+                    return bot.sendMessage(chatId, 'рџ”— Tugma <b>nomini</b> yozing (foydalanuvchi ko\'radigan):', { parse_mode: 'HTML', ...cancelKeyboard });
                 }
-                return bot.sendMessage(chatId, '⚠️ Sayt manzili (URL) yuboring:', cancelKeyboard);
+                return bot.sendMessage(chatId, 'вљ пёЏ Sayt manzili (URL) yuboring:', cancelKeyboard);
             }
 
             if (state.step === 'await_link_btn') {
                 if (text) {
                     adminState.set(chatId, { step: 'await_code', type: 'link', fileId: null, url: state.url, buttonText: text.trim(), caption: state.caption || 'Link' });
-                    return bot.sendMessage(chatId, '✅ Link qabul. <b>Kod</b> yozing:', { parse_mode: 'HTML', ...cancelKeyboard });
+                    return bot.sendMessage(chatId, 'вњ… Link qabul. <b>Kod</b> yozing:', { parse_mode: 'HTML', ...cancelKeyboard });
                 }
-                return bot.sendMessage(chatId, '⚠️ Tugma nomini yozing:', cancelKeyboard);
+                return bot.sendMessage(chatId, 'вљ пёЏ Tugma nomini yozing:', cancelKeyboard);
             }
 
             if (state.step === 'await_code') {
@@ -538,25 +541,25 @@ bot.on('message', (msg) => {
                     const code = text.trim();
                     const dup = await pgQuery('SELECT 1 FROM movies WHERE code = $1', [code]);
                     if (dup.rows[0]) {
-                        return bot.sendMessage(chatId, '❌ Kod band. Boshqa kod:', cancelKeyboard);
+                        return bot.sendMessage(chatId, 'вќЊ Kod band. Boshqa kod:', cancelKeyboard);
                     }
                     const type = state.type || 'video';
                     // Link bo'lmasa media kanalga yuklanadi
                     if (type !== 'link') {
-                        bot.sendMessage(chatId, '⏳...');
+                        bot.sendMessage(chatId, 'вЏі...');
                         try {
                             let sentMsg;
                             if (type === 'photo') {
                                 sentMsg = await bot.sendPhoto(dbChannelId, state.fileId, {
-                                    caption: `💿 ${code}\n📄 ${state.caption}\n👁 @${(await getBotUsername())}`
+                                    caption: `рџ’ї ${code}\nрџ“„ ${state.caption}\nрџ‘Ѓ @${(await getBotUsername())}`
                                 });
                             } else if (type === 'document') {
                                 sentMsg = await bot.sendDocument(dbChannelId, state.fileId, {
-                                    caption: `💿 ${code}\n📄 ${state.caption}\n👁 @${(await getBotUsername())}`
+                                    caption: `рџ’ї ${code}\nрџ“„ ${state.caption}\nрџ‘Ѓ @${(await getBotUsername())}`
                                 });
                             } else {
                                 sentMsg = await bot.sendVideo(dbChannelId, state.fileId, {
-                                    caption: `💿 ${code}\n📄 ${state.caption}\n👁 @${(await getBotUsername())}`
+                                    caption: `рџ’ї ${code}\nрџ“„ ${state.caption}\nрџ‘Ѓ @${(await getBotUsername())}`
                                 });
                             }
                             await pgQuery(
@@ -564,24 +567,24 @@ bot.on('message', (msg) => {
                                 [code, state.fileId, state.caption, sentMsg.message_id, type, null, null]
                             );
                             adminState.delete(chatId);
-                            return bot.sendMessage(chatId, `✅ Qo'shildi. Kod: <code>${code}</code>`, { parse_mode: 'HTML', ...adminKeyboard });
+                            return bot.sendMessage(chatId, `вњ… Qo'shildi. Kod: <code>${code}</code>`, { parse_mode: 'HTML', ...adminKeyboard });
                         } catch (err) {
                             console.error(err);
-                            return bot.sendMessage(chatId, '❌ Bot maxfiy kanalda admin emas yoki ID xato.', cancelKeyboard);
+                            return bot.sendMessage(chatId, 'вќЊ Bot maxfiy kanalda admin emas yoki ID xato.', cancelKeyboard);
                         }
                     } else {
-                        // Link — kanalga matn ko'rinishida joylanadi
-                        bot.sendMessage(chatId, '⏳...');
+                        // Link вЂ” kanalga matn ko'rinishida joylanadi
+                        bot.sendMessage(chatId, 'вЏі...');
                         try {
                             await pgQuery(
                                 'INSERT INTO movies (code, file_id, caption, channel_msg_id, type, url, button_text) VALUES ($1,$2,$3,$4,$5,$6,$7)',
                                 [code, null, state.caption || 'Link', null, type, state.url, state.buttonText]
                             );
                             adminState.delete(chatId);
-                            return bot.sendMessage(chatId, `✅ Qo'shildi. Kod: <code>${code}</code> (tugma: "${state.buttonText}")`, { parse_mode: 'HTML', ...adminKeyboard });
+                            return bot.sendMessage(chatId, `вњ… Qo'shildi. Kod: <code>${code}</code> (tugma: "${state.buttonText}")`, { parse_mode: 'HTML', ...adminKeyboard });
                         } catch (err) {
                             console.error(err);
-                            return bot.sendMessage(chatId, '❌ Xatolik. Qayta urinib ko\'ring.', cancelKeyboard);
+                            return bot.sendMessage(chatId, 'вќЊ Xatolik. Qayta urinib ko\'ring.', cancelKeyboard);
                         }
                     }
                 }
@@ -592,14 +595,14 @@ bot.on('message', (msg) => {
                     const code = text.trim();
                     const m = await pgQuery('SELECT * FROM movies WHERE code = $1', [code]);
                     const movie = m.rows[0];
-                    if (!movie) return bot.sendMessage(chatId, '❌ Topilmadi. Kod:', cancelKeyboard);
+                    if (!movie) return bot.sendMessage(chatId, 'вќЊ Topilmadi. Kod:', cancelKeyboard);
                     if (movie.channel_msg_id) {
                         try { await bot.deleteMessage(dbChannelId, movie.channel_msg_id); } catch (e) {}
                     }
                     await pgQuery('DELETE FROM movies WHERE id = $1', [movie.id]);
                     await pgQuery('DELETE FROM delivered_movies WHERE movie_code = $1', [code]);
                     adminState.delete(chatId);
-                    return bot.sendMessage(chatId, `🗑 O'chirildi: <code>${code}</code>`, { parse_mode: 'HTML', ...adminKeyboard });
+                    return bot.sendMessage(chatId, `рџ—‘ O'chirildi: <code>${code}</code>`, { parse_mode: 'HTML', ...adminKeyboard });
                 }
             }
 
@@ -619,9 +622,9 @@ bot.on('message', (msg) => {
                     }
                     await pgQuery('INSERT INTO sponsor_channels (channel_id, link, name) VALUES ($1,$2,$3)', [text, link, chat.title]);
                     adminState.delete(chatId);
-                    return bot.sendMessage(chatId, `✅ Qo'shildi: <b>${chat.title}</b>`, { parse_mode: 'HTML', ...adminKeyboard });
+                    return bot.sendMessage(chatId, `вњ… Qo'shildi: <b>${chat.title}</b>`, { parse_mode: 'HTML', ...adminKeyboard });
                 } catch (err) {
-                    return bot.sendMessage(chatId, '❌ ID topilmadi. Bot kanalda admin emas yoki ID xato.', cancelKeyboard);
+                    return bot.sendMessage(chatId, 'вќЊ ID topilmadi. Bot kanalda admin emas yoki ID xato.', cancelKeyboard);
                 }
             }
             if (state.step === 'add_ch_link') {
@@ -631,13 +634,13 @@ bot.on('message', (msg) => {
             if (state.step === 'add_ch_name') {
                 await pgQuery('INSERT INTO sponsor_channels (channel_id, link, name) VALUES ($1,$2,$3)', [state.chId, state.chLink, text]);
                 adminState.delete(chatId);
-                return bot.sendMessage(chatId, '✅ Qo\'shildi!', adminKeyboard);
+                return bot.sendMessage(chatId, 'вњ… Qo\'shildi!', adminKeyboard);
             }
 
             if (state.step === 'broadcast') {
                 const ur = await pgQuery('SELECT chat_id FROM users');
                 const users = ur.rows;
-                bot.sendMessage(chatId, `🚀 ${users.length} ga yuborilmoqda...`);
+                bot.sendMessage(chatId, `рџљЂ ${users.length} ga yuborilmoqda...`);
                 let ok = 0, fail = 0;
                 for (const u of users) {
                     if (u.chat_id < 0) continue;
@@ -646,7 +649,7 @@ bot.on('message', (msg) => {
                     await new Promise(r => setTimeout(r, 50));
                 }
                 adminState.delete(chatId);
-                return bot.sendMessage(chatId, `✅ ${ok} | ❌ ${fail}`, adminKeyboard);
+                return bot.sendMessage(chatId, `вњ… ${ok} | вќЊ ${fail}`, adminKeyboard);
             }
             return;
         }
@@ -655,20 +658,20 @@ bot.on('message', (msg) => {
             case '/start':
             case '/panel':
                 analytics.trackEvent('start', chatId);
-                return bot.sendMessage(chatId, '👋 Admin panel!', adminKeyboard);
-            case '🎬 Kino Yuklash':
+                return bot.sendMessage(chatId, 'рџ‘‹ Admin panel!', adminKeyboard);
+            case 'рџЋ¬ Kino Yuklash':
                 adminState.set(chatId, { step: 'await_type' });
-                return bot.sendMessage(chatId, '📥 Nima yuklamoqchisiz?', { ...typeKeyboard });
-            case "🗑 Kino O'chirish":
+                return bot.sendMessage(chatId, 'рџ“Ґ Nima yuklamoqchisiz?', { ...typeKeyboard });
+            case "рџ—‘ Kino O'chirish":
                 adminState.set(chatId, { step: 'await_del_code' });
-                return bot.sendMessage(chatId, '🗑 Kod yozing:', { parse_mode: 'HTML', ...cancelKeyboard });
-            case '📢 Reklama Tarqatish':
+                return bot.sendMessage(chatId, 'рџ—‘ Kod yozing:', { parse_mode: 'HTML', ...cancelKeyboard });
+            case 'рџ“ў Reklama Tarqatish':
                 adminState.set(chatId, { step: 'broadcast' });
-                return bot.sendMessage(chatId, '📢 Xabar yuboring:', cancelKeyboard);
-            case '📊 Statistika':
-                if (!dbReady()) return bot.sendMessage(chatId, '⏳ Baza ulanmoqda...');
+                return bot.sendMessage(chatId, 'рџ“ў Xabar yuboring:', cancelKeyboard);
+            case 'рџ“Љ Statistika':
+                if (!dbReady()) return bot.sendMessage(chatId, 'вЏі Baza ulanmoqda...');
                 return analytics.openStats(chatId);
-            case '📢 Kanallar Sozlamasi':
+            case 'рџ“ў Kanallar Sozlamasi':
     const r = await pgQuery('SELECT * FROM sponsor_channels');
     const channels = r.rows;
                 let msgText = "Kanallar:\n\n";
@@ -677,8 +680,8 @@ bot.on('message', (msg) => {
                     parse_mode: 'HTML',
                     reply_markup: {
                         inline_keyboard: [
-                            [{ text: "➕ Qo'shish", callback_data: 'add_ch' }],
-                            [{ text: "➖ O'chirish", callback_data: 'del_ch' }]
+                            [{ text: "вћ• Qo'shish", callback_data: 'add_ch' }],
+                            [{ text: "вћ– O'chirish", callback_data: 'del_ch' }]
                         ]
                     }
                 });
@@ -688,7 +691,7 @@ bot.on('message', (msg) => {
     // --- USER ---
     if (text === '/start') {
         analytics.trackEvent('start', chatId);
-        return bot.sendMessage(chatId, '👋 Kino kodini yuboring:');
+        return bot.sendMessage(chatId, 'рџ‘‹ Kino kodini yuboring:');
     }
 
     if (text) {
@@ -698,7 +701,7 @@ bot.on('message', (msg) => {
             if (!text.startsWith('/') && text.length <= 60) {
                 analytics.trackEvent('not_found', chatId, { movie_code: text, payload: text });
             }
-            return bot.sendMessage(chatId, '❌ Bunday kod yo\'q');
+            return bot.sendMessage(chatId, 'вќЊ Bunday kod yo\'q');
         }
 
         const missing = await getMissingChannels(chatId);
@@ -722,7 +725,7 @@ bot.on('callback_query', (query) => {
     const chatId = query.message.chat.id;
     const data = query.data;
 
-    // Admin har qanday tugma bossa — kutilayotgan matn holati bekor, tugma o'z vazifasini bajaradi
+    // Admin har qanday tugma bossa вЂ” kutilayotgan matn holati bekor, tugma o'z vazifasini bajaradi
     if (chatId === adminId) adminState.delete(chatId);
 
     // Statistika menyusi tugmalari
@@ -731,7 +734,7 @@ bot.on('callback_query', (query) => {
         return;
     }
 
-    // ✅ Tekshirish — hammasini tekshiradi
+    // вњ… Tekshirish вЂ” hammasini tekshiradi
     if (data === 'check_sub') {
         const missing = await getMissingChannels(chatId);
         if (missing.length === 0) {
@@ -749,31 +752,31 @@ bot.on('callback_query', (query) => {
     // Admin: kontent turini tanlash (kino yuklash)
     if (data === 'ucancel' && chatId === adminId) {
         adminState.delete(chatId);
-        return bot.sendMessage(chatId, '❌ Bekor qilindi.', adminKeyboard);
+        return bot.sendMessage(chatId, 'вќЊ Bekor qilindi.', adminKeyboard);
     }
     if (data && data.startsWith('utype_') && chatId === adminId) {
         const type = data.replace('utype_', '');
         if (type === 'link') {
             adminState.set(chatId, { step: 'await_link_url', type: 'link', caption: null });
-            return bot.sendMessage(chatId, '🔗 Sayt manzili (URL) yuboring:', cancelKeyboard);
+            return bot.sendMessage(chatId, 'рџ”— Sayt manzili (URL) yuboring:', cancelKeyboard);
         }
         adminState.set(chatId, { step: 'await_media', type, caption: null });
-        const tlabel = type === 'photo' ? '🖼 Rasm' : type === 'document' ? '📄 Hujjat' : '🎬 Video';
-        return bot.sendMessage(chatId, `📥 ${tlabel} yuboring (ixtiyoriy sarlavha bilan):`, cancelKeyboard);
+        const tlabel = type === 'photo' ? 'рџ–ј Rasm' : type === 'document' ? 'рџ“„ Hujjat' : 'рџЋ¬ Video';
+        return bot.sendMessage(chatId, `рџ“Ґ ${tlabel} yuboring (ixtiyoriy sarlavha bilan):`, cancelKeyboard);
     }
 
     // Admin: kanal qo'shish
     if (data === 'add_ch' && chatId === adminId) {
         adminState.set(chatId, { step: 'add_ch_id' });
-        return bot.sendMessage(chatId, '📢 Kanal ID yozing:', cancelKeyboard);
+        return bot.sendMessage(chatId, 'рџ“ў Kanal ID yozing:', cancelKeyboard);
     }
 
     // Admin: kanal o'chirish
     if (data === 'del_ch' && chatId === adminId) {
         const cr = await pgQuery('SELECT * FROM sponsor_channels');
         const channels = cr.rows;
-        const kb = channels.map(ch => [{ text: `🗑 ${ch.name}`, callback_data: `delete_${ch.id}` }]);
-        kb.push([{ text: '🔙 Bekor', callback_data: 'cancel_del' }]);
+        const kb = channels.map(ch => [{ text: `рџ—‘ ${ch.name}`, callback_data: `delete_${ch.id}` }]);
+        kb.push([{ text: 'рџ”™ Bekor', callback_data: 'cancel_del' }]);
         return bot.editMessageText('Tanlang:', {
             chat_id: chatId,
             message_id: query.message.message_id,
@@ -783,7 +786,7 @@ bot.on('callback_query', (query) => {
 
     if (data.startsWith('delete_') && chatId === adminId) {
         await pgQuery('DELETE FROM sponsor_channels WHERE id = $1', [parseInt(data.split('_')[1], 10)]);
-        return bot.sendMessage(chatId, '✅ O\'chirildi.');
+        return bot.sendMessage(chatId, 'вњ… O\'chirildi.');
     }
 
     if (data === 'cancel_del' && chatId === adminId) {
@@ -793,7 +796,7 @@ bot.on('callback_query', (query) => {
 });
 
 // ====================================================================
-// TOPShIRIQ BOT — BIRGA ISHLAYDI ("Guruhda N ta a'zo qo'sh — yozishing o'chirilmaydi")
+// TOPShIRIQ BOT вЂ” BIRGA ISHLAYDI ("Guruhda N ta a'zo qo'sh вЂ” yozishing o'chirilmaydi")
 // ====================================================================
 const tgToken = process.env.TOPSHIRIQ_TOKEN;
 
@@ -876,23 +879,23 @@ if (tgToken) {
     const tgAdminSessions = new Map();
     function tgBuildKeyboard(requiredAdds, requireAdds) {
         const rows = [];
-        rows.push([{ text: "➕ A'zo qo'shish", callback_data: 'admin_add_member' }]);
+        rows.push([{ text: "вћ• A'zo qo'shish", callback_data: 'admin_add_member' }]);
         let row = [];
         for (let i = 0; i < TG_OPTIONS.length; i++) {
             const n = TG_OPTIONS[i];
-            row.push({ text: n === requiredAdds ? `✅ ${n}` : `${n}`, callback_data: `admin_set_${n}` });
+            row.push({ text: n === requiredAdds ? `вњ… ${n}` : `${n}`, callback_data: `admin_set_${n}` });
             if (i % 2 === 1) { rows.push(row); row = []; }
         }
         if (row.length) rows.push(row);
-        rows.push([{ text: requireAdds ? "⏸ Majburiy qo'shishni o'chirish" : "▶️ Majburiy qo'shishni yoqish", callback_data: 'admin_toggle_req' }]);
+        rows.push([{ text: requireAdds ? "вЏё Majburiy qo'shishni o'chirish" : "в–¶пёЏ Majburiy qo'shishni yoqish", callback_data: 'admin_toggle_req' }]);
         return { inline_keyboard: rows };
     }
     function tgPanelText(n, requireAdds) {
-        const state = requireAdds ? '🟢 YOQILGAN' : '🔴 O\'CHIRILGAN';
-        return `🔧 <b>Admin Panel</b>\n\n📌 Hozirgi kerakli son: <b>${n}</b> ta a'zo\n🎯 Majburiy talab: <b>${state}</b>\n\n👉 Pastdagi tugmalardan tanlang:`;
+        const state = requireAdds ? 'рџџў YOQILGAN' : 'рџ”ґ O\'CHIRILGAN';
+        return `рџ”§ <b>Admin Panel</b>\n\nрџ“Њ Hozirgi kerakli son: <b>${n}</b> ta a'zo\nрџЋЇ Majburiy talab: <b>${state}</b>\n\nрџ‘‰ Pastdagi tugmalardan tanlang:`;
     }
-    const TG_MEMBER_GUIDE = `📖 <b>A'zo qo'shish yo'riqnomasi</b>\n\n1️⃣ Guruhni oching\n2️⃣ Yuqoridagi <b>▾ sarlavha</b> yoki guruh nomi yonidagi belgini bosing\n3️⃣ <b>Add Members</b> yoki <b>➕</b> tugmasini tanlang\n4️⃣ Kontaktlaringizni belgilab <b>qo'shish</b> tugmasini bosing\n\nBajarilgach hisobingiz avtomatik yangilanadi. 🎉\n\n⚠️ <i>Siz qo'shgan a'zo guruhdan chiqib ketsa, sizning hisobingizdan ayriladi.</i>`;
-    const TG_ADMIN_GUIDE = `📖 <b>A'zo qo'shish yo'riqnomasi</b>\n\n1️⃣ Guruhni oching\n2️⃣ Yuqoridan (sarlavha yonidagi) <b>➕</b> yoki <b>🗣 A'zolar</b> tugmasini bosing\n3️⃣ <b>Add Members</b> ni tanlang\n4️⃣ Kontaktlarni belgilab qo'shing\n\nBajarilgach, a'zolaringiz soni avtomatik hisoblanadi. 🎉`;
+    const TG_MEMBER_GUIDE = `рџ“– <b>A'zo qo'shish yo'riqnomasi</b>\n\n1пёЏвѓЈ Guruhni oching\n2пёЏвѓЈ Yuqoridagi <b>в–ѕ sarlavha</b> yoki guruh nomi yonidagi belgini bosing\n3пёЏвѓЈ <b>Add Members</b> yoki <b>вћ•</b> tugmasini tanlang\n4пёЏвѓЈ Kontaktlaringizni belgilab <b>qo'shish</b> tugmasini bosing\n\nBajarilgach hisobingiz avtomatik yangilanadi. рџЋ‰\n\nвљ пёЏ <i>Siz qo'shgan a'zo guruhdan chiqib ketsa, sizning hisobingizdan ayriladi.</i>`;
+    const TG_ADMIN_GUIDE = `рџ“– <b>A'zo qo'shish yo'riqnomasi</b>\n\n1пёЏвѓЈ Guruhni oching\n2пёЏвѓЈ Yuqoridan (sarlavha yonidagi) <b>вћ•</b> yoki <b>рџ—Ј A'zolar</b> tugmasini bosing\n3пёЏвѓЈ <b>Add Members</b> ni tanlang\n4пёЏвѓЈ Kontaktlarni belgilab qo'shing\n\nBajarilgach, a'zolaringiz soni avtomatik hisoblanadi. рџЋ‰`;
 
     async function tgUpsertGroup(chatId, title) {
         await pgQuery(
@@ -914,7 +917,7 @@ if (tgToken) {
             const name = (member.user && member.user.first_name) || '';
             const sent = await topshiriqBot.sendMessage(
                 chatId,
-                `🎉 Xayrli kun, ${name}!\n\n✅ Siz kerakli a'zolarni qo'shdiz!\n✍️ Endi guruhda <b>bemalol yozishingiz</b> mumkin.\n\n👏 Tabriklaymiz, endi kun tartibi siz tomonda! 🚀`,
+                `рџЋ‰ Xayrli kun, ${name}!\n\nвњ… Siz kerakli a'zolarni qo'shdiz!\nвњЌпёЏ Endi guruhda <b>bemalol yozishingiz</b> mumkin.\n\nрџ‘Џ Tabriklaymiz, endi kun tartibi siz tomonda! рџљЂ`,
                 { parse_mode: 'HTML' }
             );
             const deleteAt = Date.now() + 20000;
@@ -944,14 +947,16 @@ if (tgToken) {
 
             await tgEnsureUser(userId, chatId, group.required_adds);
             const ur = await pgQuery('SELECT * FROM tg_users WHERE telegram_user_id = $1 AND group_id = $2', [userId, chatId]);
-            let user = ur.rows[0];
+            const user = ur.rows[0];
+            const currentAdds = Number(user.current_adds) || 0;
+            const requiredAdds = Number(user.required_adds) || 0;
 
             if (await tgIsAdmin(chatId, userId)) {
                 tgNotifMap.delete(`${chatId}:${userId}`);
                 return;
             }
 
-            if (user.current_adds >= user.required_adds) {
+            if (currentAdds >= requiredAdds) {
                 tgNotifMap.delete(`${chatId}:${userId}`);
                 return;
             }
@@ -959,12 +964,12 @@ if (tgToken) {
             try { await topshiriqBot.deleteMessage(chatId, msg.message_id); } catch (e) {}
 
             const notifKey = `${chatId}:${userId}`;
-            const remaining = user.required_adds - user.current_adds;
+            const remaining = Math.max(0, requiredAdds - currentAdds);
             const first = (msg.from && msg.from.first_name) || '';
-            const text = user.current_adds === 0
-                ? `👋 Salom, ${first}!\n\n😔 Afsuski, hozircha guruhda yozishimizga ruxsat yo'q.\n\n📋 <b>Shart:</b> Guruhda yozish uchun <b>${user.required_adds} ta a'zo</b> qo'shishingiz kerak.\n\n📊 Sizning holatingiz: <b>0 / ${user.required_adds}</b> 🙁\n\n✨ Pastdagi tugmani bosib, qanday qo'shish kerakligini ko'ring. Omad! 🍀`
-                : `👋 Salom, ${first}!\n\n😔 Afsuski, hali ham guruhda yozishga ruxsat yo'q.\n\n📋 <b>Shart:</b> Guruhda yozish uchun <b>${user.required_adds} ta a'zo</b> qo'shishingiz kerak.\n\n📊 Sizning holatingiz: <b>${user.current_adds} / ${user.required_adds}</b> 👍\n\n➡️ Yana <b>${remaining} ta a'zo</b> qo'shsangiz, yozishingiz mumkin bo'ladi! 🎯\n\n✨ Pastdagi tugmani bosib, qanday qo'shish kerakligini ko'ring. Sizga omad! 🍀`;
-            const keyboard = { inline_keyboard: [[{ text: "➕ A'zo qo'shish", callback_data: 'member_add_guide' }]] };
+            const text = currentAdds === 0
+                ? `рџ‘‹ Salom, ${first}!\n\nрџ” Afsuski, hozircha guruhda yozishimizga ruxsat yo'q.\n\nрџ“‹ <b>Shart:</b> Guruhda yozish uchun <b>${requiredAdds} ta a'zo</b> qo'shishingiz kerak.\n\nрџ“Љ Sizning holatingiz: <b>0 / ${requiredAdds}</b> рџ™Ѓ\n\nвњЁ Pastdagi tugmani bosib, qanday qo'shish kerakligini ko'ring. Omad! рџЌЂ`
+                : `рџ‘‹ Salom, ${first}!\n\nрџ” Afsuski, hali ham guruhda yozishga ruxsat yo'q.\n\nрџ“‹ <b>Shart:</b> Guruhda yozish uchun <b>${requiredAdds} ta a'zo</b> qo'shishingiz kerak.\n\nрџ“Љ Sizning holatingiz: <b>${currentAdds} / ${requiredAdds}</b> рџ‘Ќ\n\nвћЎпёЏ Yana <b>${remaining} ta a'zo</b> qo'shsangiz, yozishingiz mumkin bo'ladi! рџЋЇ\n\nвњЁ Pastdagi tugmani bosib, qanday qo'shish kerakligini ko'ring. Sizga omad! рџЌЂ`;
+            const keyboard = { inline_keyboard: [[{ text: "вћ• A'zo qo'shish", callback_data: 'member_add_guide' }]] };
 
             for (let attempt = 0; attempt < 3; attempt++) {
                 try {
@@ -1003,7 +1008,7 @@ if (tgToken) {
             let member;
             try { member = await topshiriqBot.getChatMember(msg.chat.id, userId); } catch (e) { return; }
             if (member.status !== 'creator' && member.status !== 'administrator') {
-                try { await topshiriqBot.sendMessage(msg.chat.id, '🚫 Faqat guruh adminlari bu buyruqdan foydalana oladi.'); } catch (e) {}
+                try { await topshiriqBot.sendMessage(msg.chat.id, 'рџљ« Faqat guruh adminlari bu buyruqdan foydalana oladi.'); } catch (e) {}
                 return;
             }
 
@@ -1049,12 +1054,17 @@ if (tgToken) {
                     await tgEnsureUser(newMemberId, chatId, group.required_adds);
                     if (fromId && fromId !== newMemberId) {
                         await tgEnsureUser(fromId, chatId, group.required_adds);
-                        const ex = await pgQuery('SELECT 1 FROM tg_added_members WHERE added_user_id = $1 AND group_id = $2 AND adder_id = $3', [newMemberId, chatId, fromId]);
+                        // Faqat ACTIVE yozuv hisobga olinadi: avval qo'shilib, keyin chiqib ketgan
+                        // a'zoni qayta qo'shsa, u yana hisoblanadi.
+                        const ex = await pgQuery("SELECT id FROM tg_added_members WHERE added_user_id = $1 AND group_id = $2 AND adder_id = $3 AND status = 'ACTIVE'", [newMemberId, chatId, fromId]);
                         if (!ex.rows[0]) {
-                            await pgQuery('INSERT INTO tg_added_members (adder_id, added_user_id, group_id, status) VALUES ($1,$2,$3,$4)', [fromId, newMemberId, chatId, 'ACTIVE']);
+                            const re = await pgQuery("UPDATE tg_added_members SET status = 'ACTIVE' WHERE added_user_id = $1 AND group_id = $2 AND adder_id = $3 AND status = 'LEFT'", [newMemberId, chatId, fromId]);
+                            if (!re.rowCount) {
+                                await pgQuery('INSERT INTO tg_added_members (adder_id, added_user_id, group_id, status) VALUES ($1,$2,$3,$4)', [fromId, newMemberId, chatId, 'ACTIVE']);
+                            }
                             const upd = await pgQuery('UPDATE tg_users SET current_adds = current_adds + 1 WHERE telegram_user_id = $1 AND group_id = $2 RETURNING *', [fromId, chatId]);
                             const updatedAdder = upd.rows[0];
-                            if (updatedAdder && updatedAdder.current_adds >= updatedAdder.required_adds) {
+                            if (updatedAdder && Number(updatedAdder.current_adds) >= Number(updatedAdder.required_adds)) {
                                 await tgSendReadyMessage(chatId, fromId);
                             }
                         }
@@ -1065,7 +1075,7 @@ if (tgToken) {
                     const added = await pgQuery('SELECT * FROM tg_added_members WHERE added_user_id = $1 AND group_id = $2 AND status = $3', [newMemberId, chatId, 'ACTIVE']);
                     for (const a of added.rows) {
                         await pgQuery('UPDATE tg_added_members SET status = $1 WHERE id = $2', ['LEFT', a.id]);
-                        await pgQuery('UPDATE tg_users SET current_adds = current_adds - 1 WHERE telegram_user_id = $1 AND group_id = $2', [a.adder_id, chatId]);
+                        await pgQuery('UPDATE tg_users SET current_adds = GREATEST(current_adds - 1, 0) WHERE telegram_user_id = $1 AND group_id = $2', [a.adder_id, chatId]);
                     }
                 }
             } catch (e) { logThrottled('tgmember', 'Topshiriq chat_member xato: ' + (e && e.message)); }
@@ -1082,7 +1092,7 @@ if (tgToken) {
                 if (!chatId || !userId) return;
 
                 if (data === 'member_add_guide') {
-                    try { await topshiriqBot.answerCallbackQuery(q.id, { text: "👌 Yo'riqnoma" }); } catch (e) {}
+                    try { await topshiriqBot.answerCallbackQuery(q.id, { text: "рџ‘Њ Yo'riqnoma" }); } catch (e) {}
                     const sent = await topshiriqBot.sendMessage(chatId, TG_MEMBER_GUIDE, { parse_mode: 'HTML' });
                     const deleteAt = Date.now() + 20000;
                     try { await pgQuery('INSERT INTO tg_scheduled_deletions (chat_id, message_id, delete_at) VALUES ($1,$2,$3)', [chatId, sent.message_id, new Date(deleteAt)]); } catch (e) {}
@@ -1093,11 +1103,11 @@ if (tgToken) {
                 if (data && data.startsWith('admin_')) {
                     const session = tgAdminSessions.get(userId);
                     if (!session || session.chatId !== chatId) {
-                        try { await topshiriqBot.answerCallbackQuery(q.id, { text: "🚫 Bu panel boshqa guruh uchun. Yangi /admin bosing." }); } catch (e) {}
+                        try { await topshiriqBot.answerCallbackQuery(q.id, { text: "рџљ« Bu panel boshqa guruh uchun. Yangi /admin bosing." }); } catch (e) {}
                         return;
                     }
                     if (data === 'admin_add_member') {
-                        try { await topshiriqBot.answerCallbackQuery(q.id, { text: "👌 Qo'llanma yuborildi" }); } catch (e) {}
+                        try { await topshiriqBot.answerCallbackQuery(q.id, { text: "рџ‘Њ Qo'llanma yuborildi" }); } catch (e) {}
                         const sent = await topshiriqBot.sendMessage(chatId, TG_ADMIN_GUIDE, { parse_mode: 'HTML' });
                         const deleteAt = Date.now() + 20000;
                         try { await pgQuery('INSERT INTO tg_scheduled_deletions (chat_id, message_id, delete_at) VALUES ($1,$2,$3)', [chatId, sent.message_id, new Date(deleteAt)]); } catch (e) {}
@@ -1114,7 +1124,7 @@ if (tgToken) {
                                 chat_id: chatId, message_id: q.message.message_id, parse_mode: 'HTML', reply_markup: tgBuildKeyboard(grp.required_adds, grp.require_adds)
                             });
                         } catch (e) {}
-                        try { await topshiriqBot.answerCallbackQuery(q.id, { text: grp.require_adds ? "✅ Majburiy talab YOQILDI" : "✅ Majburiy talab O'CHIRILDI" }); } catch (e) {}
+                        try { await topshiriqBot.answerCallbackQuery(q.id, { text: grp.require_adds ? "вњ… Majburiy talab YOQILDI" : "вњ… Majburiy talab O'CHIRILDI" }); } catch (e) {}
                         tgAdminSessions.delete(userId);
                         return;
                     }
@@ -1131,7 +1141,7 @@ if (tgToken) {
                                     chat_id: chatId, message_id: q.message.message_id, parse_mode: 'HTML', reply_markup: tgBuildKeyboard(n, grp.require_adds)
                                 });
                             } catch (e) {}
-                            try { await topshiriqBot.answerCallbackQuery(q.id, { text: `✅ Kerakli son: ${n} ta qilindi.` }); } catch (e) {}
+                            try { await topshiriqBot.answerCallbackQuery(q.id, { text: `вњ… Kerakli son: ${n} ta qilindi.` }); } catch (e) {}
                             tgAdminSessions.delete(userId);
                         }
                     }
@@ -1149,5 +1159,5 @@ if (tgToken) {
         setTimeout(tgRecoverDeletions, 3000);
     })();
 } else {
-    console.log('TOPSHIRIQ_TOKEN yo\'q — topshiriq bot o\'chirilgan (kinobot ishlayapti).');
+    console.log('TOPSHIRIQ_TOKEN yo\'q вЂ” topshiriq bot o\'chirilgan (kinobot ishlayapti).');
 }
