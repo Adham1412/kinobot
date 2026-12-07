@@ -160,6 +160,7 @@ process.on('uncaughtException', (e) => console.error('uncaughtException:', e && 
 // --- POSTGRESQL ULANISH ---
 waitDB();
 setInterval(updateBotBio, 3600 * 1000);
+setTimeout(updateBotBio, 5000);
 
 async function updateBotBio() {
     try {
